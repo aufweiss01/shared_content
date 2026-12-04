@@ -1,17 +1,19 @@
 name: validierung
 
-# Trigger (Konfigurationsprotokoll v23, Abschnitt 6; ergaenzt um die
-# Entscheidungen des Planungs-Chats vom 28.09.2026) - siehe A's
-# validate.yml fuer die Begruendung:
+# Trigger (Konfigurationsprotokoll Abschnitt 6) - siehe A's validate.yml
+# fuer die Begruendung:
 # - pull_request auf develop: "Push"-Trigger (inkrementell, gate fuer den
 #   Merge).
-# - pull_request auf main (neu, 28.09.2026): PRs von develop oder hotfix/*
-#   nach main. Der Job "validierung" ist in main-protect erforderlicher
-#   Check. Die Dateiliste fuer Modul D (git diff base.sha..head.sha) bleibt
-#   dabei sinnvoll: bei hotfix/* sind das genau die noch ungeprueften
-#   Hotfix-Aenderungen, bei develop die Aenderungen seit dem letzten
-#   Stand von main.
+# - pull_request auf main: PRs von develop oder hotfix/* nach main. Der Job
+#   "validierung" ist in main-protect erforderlicher Check. Die Dateiliste
+#   fuer Modul D (git diff base.sha..head.sha) bleibt dabei sinnvoll: bei
+#   hotfix/* sind das genau die noch ungeprueften Hotfix-Aenderungen, bei
+#   develop die Aenderungen seit dem letzten Stand von main.
 # - push auf develop: "Merge"-Trigger (vollstaendiger Scan nach dem Merge).
+#
+# Pfade ab DITA-003 (Struktur aus DITA-001): Hauptmap
+# contents/shared_content.ditamap (bisher reuse/reusables.ditamap),
+# Termbase termbase.sh.tbx (bisher shared_termbase.tbx).
 on:
   pull_request:
     branches: [develop, main]
@@ -31,11 +33,13 @@ jobs:
       # modul_b.bat beim Anlegen ein (Abfrage oder Parameter); in der
       # Vorlage steht nur ein Platzhalter. Kann in "uses:" nicht per
       # Ausdruck eingesetzt werden (GitHub-Einschraenkung).
+      # dita_validation v2.0.0 (DITA-011): ueberschreibt keine Quellen,
+      # conkeyref-Topics werden in der Einzelpruefung nicht mehr abgelehnt.
       - name: Modul C - DTD-/Referenzpruefung
-        uses: aufweiss01/dita_validation/.github/actions/validate@v1.0.1
+        uses: aufweiss01/dita_validation/.github/actions/validate@v2.0.0
         with:
           pfad: .
-          root: reuse/reusables.ditamap
+          root: contents/shared_content.ditamap
 
       - name: Pruefmodus fuer Modul D ermitteln (Push vs. Merge, Abschnitt 8)
         id: d-modus
@@ -67,12 +71,15 @@ jobs:
           pfad-a: .
           pfad-b: ''
 
+      # F setzt den Termbase-Namen von B nicht fest voraus (Input
+      # geteilte-termbase ohne Standardwert, geprueft in DITA-003);
+      # projekt-termbase wird fuer "B allein" ausdruecklich leer uebergeben.
       - name: Modul F - Terminologiepruefung
         if: vars.USE_MODULE_F == 'true'
         uses: aufweiss01/terminology_validation/.github/actions/validate@v1.0.0
         with:
           projekt-termbase: ''
-          geteilte-termbase: shared_termbase.tbx
+          geteilte-termbase: termbase.sh.tbx
           pfad: .
 
       # B selbst ruft merge_names.py nicht auf - das laeuft ausschliesslich
