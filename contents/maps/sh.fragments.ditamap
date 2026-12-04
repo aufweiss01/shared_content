@@ -6,4 +6,5 @@
        aus dem Thementeil des Dateinamens, z. B.:
   <keydef keys="sh.warn.electrical" href="../fr.warn/c.sh.004.warn.electrical.dita"/>
   -->
+  <keydef keys="test.sh.warn" href="../fr.warn/c.sh.000.warn.dita"/>
 </map>
