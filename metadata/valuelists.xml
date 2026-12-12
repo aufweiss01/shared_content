@@ -18,7 +18,6 @@
   <!-- @product: keine festen Werte - produktabhaengig, pro Kunden-
        projekt neu festzulegen. Namenskonvention (Modul-E-Vorschlag):
        klein geschrieben, Wortgrenzen durch _ getrennt, abgeleitet vom
-       zugehoerigen prodname-Wert in project_names.ditamap (A), z.B.
-       wird aus prodname "Muster Anlage X200" der Wert
-       product="muster_anlage_x200". -->
+       zugehoerigen prodname-Wert, z.B. wird aus prodname
+       "Muster Anlage X200" der Wert product="muster_anlage_x200". -->
 </valuelist-set>

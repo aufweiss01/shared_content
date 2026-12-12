@@ -4,7 +4,7 @@
   <martifHeader>
     <fileDesc>
       <titleStmt><title>Kundenweite Terminologie</title></titleStmt>
-      <sourceDesc><p>Kundenweit verbotene Benennungen - shared_termbase.tbx</p></sourceDesc>
+      <sourceDesc><p>Kundenweit verbotene Benennungen - termbase.sh.tbx</p></sourceDesc>
     </fileDesc>
   </martifHeader>
   <text><body>

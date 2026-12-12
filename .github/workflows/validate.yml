@@ -1,68 +1,181 @@
-name: validierung
+name: validate
 
-# Zwei Trigger (Konfigurationsprotokoll v21, Abschnitt 8) - siehe A's
-# validate.yml fuer die Begruendung: pull_request = "Push"-Trigger
-# (inkrementell, gate fuer den Merge), push = "Merge"-Trigger (vollstaendig).
+# Triggers (configuration protocol, section 6) - same as in A:
+# - pull_request on develop: check before the merge. Module D checks only
+#   the .dita/.ditamap files changed in the pull request and is skipped
+#   if there are none.
+# - pull_request on main: pull requests from develop or hotfix/*. The
+#   file list for module D (git diff base.sha..head.sha) is still useful:
+#   for hotfix/* these are exactly the hotfix changes not yet checked,
+#   for develop the changes since the last state of main.
+# - push on develop: full check after the merge (module D checks all
+#   files).
+#
+# Jobs (DITA-016), same structure as in A:
+# - validate: modules C and D, mandatory for every repo. Required check
+#   in develop-protect and main-protect.
+# - metadata (E), terminology (F), naming (Q): optional, switched on by
+#   the repository variables USE_MODULE_E / USE_MODULE_F / USE_MODULE_Q
+#   (value true). The condition is on the job, not on a step: GitHub
+#   resolves every "uses:" of a job that runs, even for skipped steps,
+#   but a skipped job resolves nothing. A switched-off module therefore
+#   does not need to exist as a repository. A skipped job reports
+#   "skipped", which counts as passed for required checks.
+# - The optional jobs have no "needs:": they run in parallel to validate,
+#   so all findings appear in one run. Each job checks out the repository
+#   itself.
+#
+# Differences to A (B checks itself, "B alone", section 6): no submodule,
+# no merge_names.py (runs only in A's pipeline), no exclude for C,
+# E without a second path, F with the termbase of B only, Q with
+# repo: shared.
+#
+# The account name in the "uses:" lines (account holding modules C to Q)
+# is inserted by modul_b.bat when the repo is created (prompt or
+# parameter); the template contains only a placeholder. It cannot be set
+# by an expression in "uses:" (GitHub restriction).
+#
+# Paths: main maps every .ditamap directly under contents/ (normally only
+# contents/shared_content.ditamap), termbase termbase.sh.tbx.
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
   push:
     branches: [develop]
 
 jobs:
-  validierung:
+  validate:
     runs-on: ubuntu-24.04
     steps:
-      - name: Repository auschecken
+      - name: Check out repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
-      # aufweiss01 durch den tatsaechlichen GitHub-Kontonamen ersetzen, in dem
-      # C und H (Module C-H) liegen - dokumentierter Einrichtungsschritt.
-      - name: Modul C - DTD-/Referenzpruefung
-        uses: aufweiss01/dita_validation/.github/actions/validate@v1.0.0
-        with:
-          pfad: .
-          root: reuse/reusables.ditamap
-
-      - name: Pruefmodus fuer Modul D ermitteln (Push vs. Merge, Abschnitt 8)
-        id: d-modus
+      # Main maps: same rule as in A (protocol section 7 A, DITA-055) -
+      # every .ditamap directly under contents/, except test maps
+      # contents/test.*.ditamap. In B this is normally
+      # contents/shared_content.ditamap; the sub-maps under maps/ do not
+      # count. The names are passed to module C separated by spaces, so
+      # they may only contain letters, digits, ".", "_" and "-".
+      - name: Determine main maps
+        id: main-maps
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            DATEIEN=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}" -- '*.dita' '*.ditamap' | tr '\n' ' ')
-            echo "dateien=$DATEIEN" >> "$GITHUB_OUTPUT"
+          shopt -s nullglob
+          safe() { printf '%s' "$1" | tr -c 'A-Za-z0-9._/-' '?'; }
+          MAPS=()
+          for MAP in contents/*.ditamap; do
+            NAME="${MAP#contents/}"
+            if [[ "$NAME" == test.* ]]; then
+              echo "Test map skipped: $(safe "$MAP")"
+              continue
+            fi
+            if [[ ! "$NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::Main map name not allowed: $(safe "$MAP"). Only letters, digits, '.', '_' and '-' are allowed (no spaces)."
+              exit 1
+            fi
+            MAPS+=("$MAP")
+          done
+          if [ "${#MAPS[@]}" -eq 0 ]; then
+            echo "::error::No main map found. Expected at least one .ditamap file directly under contents/ (test maps contents/test.*.ditamap do not count)."
+            exit 1
+          fi
+          echo "Main maps (${#MAPS[@]}): ${MAPS[*]}"
+          echo "files=${MAPS[*]}" >> "$GITHUB_OUTPUT"
+
+      # dita_validation v3.0.0 (DITA-055): every main map is checked
+      # transitively on its own; sources are not overwritten, topics with
+      # conkeyref are not rejected in the single-file check (v2.0.0).
+      - name: Module C - DTD and reference check
+        uses: aufweiss01/dita_validation/.github/actions/validate@v3.0.0
+        with:
+          path: .
+          root: ${{ steps.main-maps.outputs.files }}
+
+      # Pull request: only the changed .dita/.ditamap files (deleted files
+      # excluded). No such file changed: run=false, module D is skipped -
+      # an empty file list would switch D to the full check.
+      # Push: run=true with an empty list, D checks all files.
+      - name: Determine files for module D
+        id: link-mode
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            FILES=$(git diff --name-only --diff-filter=d "$BASE_SHA" "$HEAD_SHA" -- '*.dita' '*.ditamap' | tr '\n' ' ' | sed 's/ *$//')
+            if [ -z "$FILES" ]; then
+              echo "No .dita or .ditamap file changed in this pull request - module D is skipped."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Module D checks the changed files: $FILES"
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              echo "files=$FILES" >> "$GITHUB_OUTPUT"
+            fi
           else
-            echo "dateien=" >> "$GITHUB_OUTPUT"
+            echo "Event $EVENT_NAME - module D checks all files."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "files=" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Modul D - Linkpruefung
-        uses: aufweiss01/link_validation/.github/actions/validate@v1.0.0
+      # link_validation v2.0.0 (DITA-053): broken links block (HTTP 404/410,
+      # unknown domain, invalid address), temporary problems are warnings.
+      # A fresh B stays red until the placeholder addresses
+      # (example.invalid) in sh.links.external.ditamap are replaced or the
+      # keys are removed.
+      - name: Module D - link check
+        if: steps.link-mode.outputs.run == 'true'
+        uses: aufweiss01/link_validation/.github/actions/validate@v2.0.0
         with:
-          pfad: .
-          dateien: ${{ steps.d-modus.outputs.dateien }}
+          path: .
+          files: ${{ steps.link-mode.outputs.files }}
           timeout: '10'
 
-      # E und F sind optional (Abschnitt 5) und werden nur aufgerufen, wenn
-      # das Repository die zugehoerige Variable gesetzt hat
-      # (vars.USE_MODULE_E / vars.USE_MODULE_F, Abschnitt 6). Konstellation
-      # "B allein" (Abschnitt 6): B's eigene Dateien liegen an derselben
-      # Stelle, an der A seine erwarten wuerde - daher dieselbe einfache
-      # Form wie bei A, kein Sonderfall noetig.
-      - name: Modul E - Metadatenpruefung
-        if: vars.USE_MODULE_E == 'true'
+  metadata:
+    if: vars.USE_MODULE_E == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      # "B alone": B's own files are where A would expect its files -
+      # same simple form as in A, no second path.
+      - name: Module E - metadata check
         uses: aufweiss01/metadata_validation/.github/actions/validate@v1.0.0
         with:
           pfad-a: .
           pfad-b: ''
 
-      - name: Modul F - Terminologiepruefung
-        if: vars.USE_MODULE_F == 'true'
+  terminology:
+    if: vars.USE_MODULE_F == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      # F does not assume a name for the termbase of B (input
+      # geteilte-termbase without default, checked in DITA-003); the
+      # project termbase is passed empty on purpose for "B alone".
+      - name: Module F - terminology check
         uses: aufweiss01/terminology_validation/.github/actions/validate@v1.0.0
         with:
           projekt-termbase: ''
-          geteilte-termbase: shared_termbase.tbx
+          geteilte-termbase: termbase.sh.tbx
           pfad: .
 
-      # B selbst ruft merge_names.py nicht auf - das laeuft ausschliesslich
-      # in A's Pipeline (Abschnitt 6/7 B).
+  naming:
+    if: vars.USE_MODULE_Q == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Module Q - naming check
+        uses: aufweiss01/naming_validation/.github/actions/validate@v1.0.0
+        with:
+          repo: shared
+          path: .
+
+# B itself does not call merge_names.py - it runs only in A's pipeline
+# (sections 6/7 B). G/H (publishing) are not part of this file (DITA-022).
