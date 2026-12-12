@@ -18,16 +18,16 @@ auch ohne eingebundenes Produktrepo.
   Gestaltung (`publishing/design-values.xml`), kundenweit verbotene
   Benennungen (`termbase.sh.tbx`).
 - **Nicht zuständig:** DTD-/Referenzprüfung (Modul C), Linkprüfung (D),
-  Metadaten-Regelprüfung (E), Terminologieprüfung (F), PDF-/HTML-
-  Publikation (G/H) – B ruft diese Module auf, implementiert ihre Logik
-  aber nicht selbst.
+  Metadaten-Regelprüfung (E), Terminologieprüfung (F), Benennungsprüfung
+  (Q), PDF-/HTML-Publikation (G/H) – B ruft diese Module auf,
+  implementiert ihre Logik aber nicht selbst.
 
 ## Struktur
 
 ```
 shared_content/
 ├── .github/
-│   ├── workflows/validate.yml      Pipeline "B allein" (Module C–F)
+│   ├── workflows/validate.yml      Pipeline "B allein" (Module C, D; optional E, F, Q)
 │   ├── workflows/branch_guard.yml  Aufruf des Wächters aus Modul J
 │   └── CODEOWNERS
 ├── contents/
@@ -190,9 +190,9 @@ Das Skript braucht **zwei Werte**, die oft, aber nicht immer gleich sind.
 Beide werden als Parameter übergeben oder beim Start abgefragt:
 
 1. **Konto der Module** (Parameter 1): das GitHub-Konto, in dem die Module
-   C bis J liegen. Der Name wird automatisch in die fünf `uses:`-Zeilen
-   (`validate.yml`, `branch_guard.yml`) eingesetzt; die Vorlagen enthalten
-   nur einen Platzhalter.
+   C bis Q liegen. Der Name wird automatisch in die sechs `uses:`-Zeilen
+   (fünf in `validate.yml`, eine in `branch_guard.yml`) eingesetzt; die
+   Vorlagen enthalten nur einen Platzhalter.
 2. **Code Owner** (Parameter 2): ein oder mehrere GitHub-Handles, die
    Pull Requests freigeben dürfen. Mehrere durch Leerzeichen trennen und
    in Anführungszeichen setzen, z. B. `modul_b.bat mein-konto "mein-konto
@@ -219,6 +219,7 @@ vorhanden).
   Prolog absichtlich leer – redaktionell befüllen.
 - `metadata/valuelists.xml`: Werte für `@product` erst bei einem konkreten
   Kundenprojekt festlegen (Namenskonvention als Kommentar in der Datei).
+- Optionale Prüfmodule einschalten (siehe „Optionale Module einschalten“).
 - Branch-Schutz einrichten (siehe „Branch-Schutz und externe Partner“).
 
 ## Bereits angelegtes Repo (alte Struktur mit `reuse/` und `links/`)
@@ -264,15 +265,55 @@ die Verweise in den Produktrepos angepasst werden müssen. Vorgehen:
 
 ## CI/CD-Pipeline (`validate.yml`)
 
-Trigger: `pull_request` auf `develop` und `main` (inkrementelle Prüfung
-vor dem Merge) und `push` auf `develop` (vollständiger Scan nach dem
-Merge). Bei Pull Requests gegen `main` ist der Job `validierung`
-erforderlicher Check. Ruft Modul C (`root: contents/shared_content.ditamap`,
-immer voller Lauf), Modul D (`--files`/`--input` je nach Event) sowie
-optional Module E/F auf (`vars.USE_MODULE_E` / `vars.USE_MODULE_F`;
-F mit `geteilte-termbase: termbase.sh.tbx`). Den Kontonamen in den vier
-`uses:`-Zeilen setzt `modul_b.bat` ein (siehe „Einrichtung“). Die Version
-von Modul C ist `v1.0.1`, die von D, E, F `v1.0.0`.
+Trigger: `pull_request` auf `develop` und `main` (Prüfung vor dem Merge)
+und `push` auf `develop` (vollständiger Scan nach dem Merge). Aufbau wie
+in A; B prüft sich selbst („B allein“), ohne Submodul und ohne
+`merge_names.py`.
+
+Die Pipeline besteht aus vier Jobs. Jeder Job erscheint in GitHub als
+eigener Check mit seinem Namen:
+
+| Job (Check) | Module | Läuft |
+|---|---|---|
+| `validate` | C und D | immer |
+| `metadata` | E | nur, wenn `USE_MODULE_E` = `true` |
+| `terminology` | F | nur, wenn `USE_MODULE_F` = `true` |
+| `naming` | Q | nur, wenn `USE_MODULE_Q` = `true` |
+
+Die optionalen Jobs laufen parallel zu `validate`. Ein abgeschaltetes
+Modul wird gar nicht erst geladen; sein Job erscheint als „übersprungen“
+(grauer Kreis) und gilt für GitHub als bestanden.
+
+- **`validate`:** Zuerst ermittelt der Schritt „Determine main maps“ die
+  Hauptmaps wie in A: jede `.ditamap` direkt unter `contents/`, außer
+  `contents/test.*.ditamap` – in B normalerweise nur
+  `contents/shared_content.ditamap`; keine Hauptmap oder unzulässige
+  Zeichen im Namen (erlaubt: Buchstaben, Ziffern, `.`, `_`, `-`): Abbruch
+  mit Meldung. Danach Modul C (`root`: diese Hauptmaps, jede im
+  Mapkontext geprüft, immer voller Lauf), danach Modul D: bei einem Pull
+  Request nur die geänderten `.dita`/`.ditamap`-Dateien (ohne gelöschte),
+  bei einem Pull Request ohne solche Änderung wird D übersprungen (grauer
+  Kreis am Schritt); bei einem Push alle Dateien.
+- **`metadata`:** Modul E ohne zweiten Pfad.
+- **`terminology`:** Modul F mit `geteilte-termbase: termbase.sh.tbx`.
+- **`naming`:** Modul Q mit `repo: shared`.
+
+Den Kontonamen in den fünf `uses:`-Zeilen setzt `modul_b.bat` ein (siehe
+„Einrichtung“). Versionen: C `v3.0.0`, D, E, F und Q `v1.0.0`.
+
+### Optionale Module einschalten
+
+E, F und Q werden je Repo über eine Repository-Variable eingeschaltet:
+
+1. Im Repo auf GitHub: **Settings > Secrets and variables > Actions**,
+   Registerkarte **Variables**.
+2. **New repository variable**: Name `USE_MODULE_E` (bzw. `USE_MODULE_F`,
+   `USE_MODULE_Q`), Wert `true` (klein geschrieben). Speichern.
+3. Abschalten: Variable löschen oder auf einen anderen Wert setzen.
+
+Die Änderung wirkt ab dem nächsten Lauf. Ein Modul muss als Repo nur
+existieren, wenn es eingeschaltet ist. Die Variablen gelten nur für B
+selbst; A hat eigene.
 
 **Bekannte Warnung:** Sobald `contents/maps/sh.fragments.ditamap` einen
 Schlüssel enthält, meldet die Einzeldatei-Prüfung von C dafür
@@ -312,6 +353,18 @@ Geschützt wird über zwei Mechanismen: Rulesets mit Code-Owner-Freigabe
   (Sicherheit bei `pull_request_target`). Erlaubte Quellbranches:
   Standardwert aus Modul J (`develop,hotfix/*`).
 
+**Erforderliche Checks:**
+
+| Ruleset | Erforderliche Checks |
+|---|---|
+| `develop-protect` | `validate`, `metadata`, `terminology`, `naming` |
+| `main-protect` | `validate`, `metadata`, `terminology`, `naming`, `branch-guard` |
+
+Die Checks der optionalen Module werden immer eingetragen, auch wenn das
+Modul abgeschaltet ist: Ein übersprungener Job gilt als bestanden. So
+blockiert ein eingeschaltetes Modul bei einem Fehler den Merge, ohne dass
+die Rulesets beim Ein- oder Ausschalten geändert werden müssen.
+
 **Einrichtung durch den Administrator – Reihenfolge einhalten:**
 
 - **a)** **Standardbranch** auf `develop` stellen (Settings > General >
@@ -322,10 +375,10 @@ Geschützt wird über zwei Mechanismen: Rulesets mit Code-Owner-Freigabe
   auf `main` liegen. Der Wächter läuft bei diesem ersten Pull Request noch
   nicht – `pull_request_target` liest die Workflow-Datei vom Zielbranch,
   und dort liegt sie erst nach diesem Merge.
-- **d)** Erst danach in `main-protect` die Checks `validierung` und
-  `branch-guard` als erforderlich eintragen – sie stehen erst nach einem
-  ersten Lauf zur Auswahl (ob `branch-guard` auch vorher eintragbar ist,
-  ist ungeprüft).
+- **d)** Erst danach in `develop-protect` und `main-protect` die Checks
+  laut Tabelle oben als erforderlich eintragen – sie stehen erst nach
+  einem ersten Lauf zur Auswahl (ob `branch-guard` auch vorher eintragbar
+  ist, ist ungeprüft).
 - **e)** `develop-protect` und `main-protect`: Code-Owner-Freigabe
   verlangen, 1 Freigabe. Bypass nur für die Rolle „Repository admin“,
   Modus „nur für Pull Requests“ (nötig, weil GitHub Autoren ihre eigenen
